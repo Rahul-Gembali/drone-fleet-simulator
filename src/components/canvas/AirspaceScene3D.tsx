@@ -7,6 +7,7 @@ import {
 } from 'react';
 import * as THREE from 'three';
 import { ArrowLeft } from 'lucide-react';
+import { createValleySurfaceMaps, type ValleySurfaceMaps } from './ValleySurfaceMaps';
 import { buildSurroundings } from './ValleySurroundings';
 import { OrbitControls } from 'three/examples/jsm/controls/OrbitControls.js';
 import { RoundedBoxGeometry } from 'three/examples/jsm/geometries/RoundedBoxGeometry.js';
@@ -210,7 +211,7 @@ function buildFrame(group: THREE.Group) {
 }
 
 function slab(parent: THREE.Group, outline: THREE.Vector2[], bottom: number, top: number,
-    color: string, map?: THREE.Texture) {
+    color: string, map: THREE.Texture, ground: ValleySurfaceMaps['ground']) {
   const bevel = 0.035;
   const shape = new THREE.Shape(outline.map(p => new THREE.Vector2(p.x, -p.y)));
   const geo = new THREE.ExtrudeGeometry(shape, {
@@ -221,7 +222,7 @@ function slab(parent: THREE.Group, outline: THREE.Vector2[], bottom: number, top
   for (let i = 0; i < position.count; i++) {
     uv.setXY(i, position.getX(i) / GRID_COLS + 0.5, 0.5 - position.getZ(i) / GRID_ROWS);
   }
-  const mesh = new THREE.Mesh(geo, new THREE.MeshStandardMaterial({ color, map: map ?? null }));
+  const mesh = new THREE.Mesh(geo, new THREE.MeshStandardMaterial({ color, map, ...ground }));
   mesh.position.y = bottom + bevel;
   mesh.receiveShadow = mesh.castShadow = true;
   parent.add(mesh);
@@ -229,7 +230,7 @@ function slab(parent: THREE.Group, outline: THREE.Vector2[], bottom: number, top
 
 // Each scenario describes two ordered shorelines. Sample both on the same axis
 // so banks, flooded shallows and bridge abutments meet precisely.
-function buildBasin(group: THREE.Group, scenario: ScenarioPreset, ripples: THREE.Texture) {
+function buildBasin(group: THREE.Group, scenario: ScenarioPreset, maps: ValleySurfaceMaps) {
   const eastWest = scenario.id === 'dambreach';
   const coastal = scenario.id === 'squall';
   const length = eastWest ? GRID_COLS : GRID_ROWS;
@@ -262,7 +263,7 @@ function buildBasin(group: THREE.Group, scenario: ScenarioPreset, ripples: THREE
     const shore = side < 0 ? left : right;
     const outline = rows.map(u => point(u, shore(u)));
     outline.push(point(length / 2, side * span / 2), point(-length / 2, side * span / 2));
-    slab(group, outline, -0.84, 0, '#FFFFFF', paper);
+    slab(group, outline, -0.84, 0, '#FFFFFF', paper, maps.ground);
   }
 
   const floor = new THREE.Mesh(new THREE.BoxGeometry(36, 0.16, 24),
@@ -297,7 +298,7 @@ function buildBasin(group: THREE.Group, scenario: ScenarioPreset, ripples: THREE
   surface.setIndex(indices);
   surface.computeVertexNormals();
   const water = new THREE.Mesh(surface, new THREE.MeshPhysicalMaterial({
-    vertexColors: true, map: ripples, bumpMap: ripples, bumpScale: 0.32, roughness: 0.32,
+    vertexColors: true, ...maps.water,
     emissive: '#367B8C', emissiveIntensity: 0.33, transparent: true, opacity: 0.86,
     side: THREE.DoubleSide, depthWrite: false, thickness: 0.5, attenuationColor: deep, attenuationDistance: 1.3,
   }));
@@ -321,7 +322,8 @@ function buildBasin(group: THREE.Group, scenario: ScenarioPreset, ripples: THREE
   return { left, right, point, eastWest, coastal, paper };
 }
 
-function buildTerraces(group: THREE.Group, parts: ModelParts, scenario: ScenarioPreset, paper: THREE.Texture) {
+function buildTerraces(group: THREE.Group, parts: ModelParts, scenario: ScenarioPreset,
+    paper: THREE.Texture, ground: ValleySurfaceMaps['ground']) {
   const levels: { outline: THREE.Vector2[]; height: number }[] = [];
   scenario.contourPolylines.forEach((line, index) => {
     const points = line.map(p => gridToWorld(p.x, p.y));
@@ -342,7 +344,7 @@ function buildTerraces(group: THREE.Group, parts: ModelParts, scenario: Scenario
     }
     const height = scenario.id === 'squall' ? (3 - index) * 0.15
       : scenario.id === 'highwater' && index === 0 ? 0.42 : 0.2;
-    slab(group, outline, -0.02, height, ['#FFFFFF', '#FAF7EA', '#F3EEDD'][index], paper);
+    slab(group, outline, -0.02, height, ['#FFFFFF', '#FAF7EA', '#F3EEDD'][index], paper, ground);
     levels.push({ outline, height });
     const post = points[1];
     parts.add('round', '#805A34', post.x, height + 0.37, post.z, 0.065, 0.74, 0.065);
@@ -566,10 +568,10 @@ function furnishRoads(group: THREE.Group, roads: ReturnType<typeof buildSurround
   parts.mount(group);
 }
 
-function populateValley(group: THREE.Group, scenario: ScenarioPreset, ripples: THREE.Texture, tasks: MissionTask[]) {
-  const basin = buildBasin(group, scenario, ripples);
+function populateValley(group: THREE.Group, scenario: ScenarioPreset, maps: ValleySurfaceMaps, tasks: MissionTask[]) {
+  const basin = buildBasin(group, scenario, maps);
   const parts = new ModelParts();
-  const elevation = buildTerraces(group, parts, scenario, basin.paper);
+  const elevation = buildTerraces(group, parts, scenario, basin.paper, maps.ground);
   let seed = 2308;
   const random = () => {
     seed = (seed * 16807) % 2147483647;
@@ -1109,7 +1111,6 @@ function createTerrainTopTexture(scenario: ScenarioPreset): THREE.CanvasTexture 
   return tex;
 }
 
-// Animated water flow texture
 function createValleyMist() {
   const texture = makeTexture(512, 128, ctx => {
     for (let i = 0; i < 90; i++) {
@@ -1141,22 +1142,6 @@ function createValleyMist() {
     }
   }
   return mist;
-}
-
-function createWaterFlowTexture() {
-  const texture = makeTexture(256, 256, ctx => {
-    const image = ctx.createImageData(256, 256);
-    for (let y = 0; y < 256; y++) for (let x = 0; x < 256; x++) {
-      const u = x * Math.PI / 128, v = y * Math.PI / 128;
-      const wave = Math.sin(15 * v + 2 * Math.sin(3 * u + v)) + 0.5 * Math.cos(23 * v + 8 * u + Math.cos(9 * u));
-      const i = (y * 256 + x) * 4;
-      image.data[i] = image.data[i + 1] = image.data[i + 2] = 209 + wave * 30;
-      image.data[i + 3] = 255;
-    }
-    ctx.putImageData(image, 0, 0);
-  });
-  texture.colorSpace = THREE.NoColorSpace;
-  return texture;
 }
 
 // Hatched 14% crimson footprint texture for No-Fly Zone floor
@@ -1816,7 +1801,7 @@ export const AirspaceScene3D = forwardRef<AirspaceScene3DHandle, AirspaceScene3D
       );
 
       // Shared textures
-      const waterTex = createWaterFlowTexture();
+      const surfaceMaps = createValleySurfaceMaps();
       const hatchTex = createHatchTexture();
       const shadowDiscTex = createShadowDiscTexture();
       const frame = new THREE.Group();
@@ -1916,13 +1901,13 @@ export const AirspaceScene3D = forwardRef<AirspaceScene3DHandle, AirspaceScene3D
       overlay.appendChild(caliperPillEl);
 
       const rebuildScenarioTerrain = (scenario: ScenarioPreset, tasks: MissionTask[]) => {
-        disposeContents(scenarioReliefGroup, shadows, [waterTex]);
+        disposeContents(scenarioReliefGroup, shadows, surfaceMaps.textures);
         disposeContents(depotsGroup, shadows);
-        const valley = populateValley(scenarioReliefGroup, scenario, waterTex, tasks);
+        const valley = populateValley(scenarioReliefGroup, scenario, surfaceMaps, tasks);
         groundHeight = valley.elevation;
         if (surroundingScenario !== scenario.id) {
-          disposeContents(surroundings, shadows, [waterTex]);
-          const roads = buildSurroundings(surroundings, valley.basin, waterTex, valley.elevation);
+          disposeContents(surroundings, shadows, surfaceMaps.textures);
+          const roads = buildSurroundings(surroundings, valley.basin, surfaceMaps, valley.elevation);
           updateTraffic = roads.updateTraffic;
           furnishRoads(surroundings, roads);
           lightMeshes(surroundings);
@@ -2640,8 +2625,7 @@ export const AirspaceScene3D = forwardRef<AirspaceScene3DHandle, AirspaceScene3D
 
         // Ambient water flow shimmer
         if (!reducedMotion) {
-          waterTex.offset.y -= dt * (state.scenarioId === 'dambreach' ? 0.02 : 0.14);
-          waterTex.offset.x += dt * (state.scenarioId === 'dambreach' ? 0.14 : 0.01);
+          surfaceMaps.advance(dt, state.scenarioId === 'dambreach');
         }
 
         // Staggered 650 ms route draw animation (only changed drones)
@@ -2917,7 +2901,7 @@ export const AirspaceScene3D = forwardRef<AirspaceScene3DHandle, AirspaceScene3D
         shadows.dispose();
         shadows.remove();
         for (const sun of shadows.lights) sun.shadow.dispose();
-        disposeContents(scene, shadows, [waterTex, shadowDiscTex]);
+        disposeContents(scene, shadows, [...surfaceMaps.textures, shadowDiscTex]);
         ro.disconnect();
         controls.dispose();
         window.removeEventListener('keydown', handleKeyDown);
@@ -2925,7 +2909,7 @@ export const AirspaceScene3D = forwardRef<AirspaceScene3DHandle, AirspaceScene3D
         renderer.domElement.removeEventListener('pointermove', onPointerMove);
         renderer.domElement.removeEventListener('pointerdown', onPointerDown);
         renderer.domElement.removeEventListener('pointerup', onPointerUp);
-        waterTex.dispose();
+        surfaceMaps.dispose();
         hatchTex.dispose();
         shadowDiscTex.dispose();
         renderer.dispose();

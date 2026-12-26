@@ -1,4 +1,5 @@
 import * as THREE from 'three';
+import type { ValleySurfaceMaps } from './ValleySurfaceMaps';
 import { buildRoads } from './ValleyRoads';
 import { GRID_COLS, GRID_ROWS } from '../../config/constants';
 
@@ -66,7 +67,8 @@ function coordinates(extent: number) {
   return [...axis.slice(1).reverse().map(v => -v), ...axis];
 }
 
-function buildHills(height: HeightField) {
+function buildHills(height: HeightField, ground: ValleySurfaceMaps['ground']) {
+  const uv: number[] = [];
   const xs = coordinates(halfWidth), zs = coordinates(halfDepth);
   const xyz: number[] = [], triangles: number[] = [], colors: number[] = [];
   const meadow = new THREE.Color('#A8B86C'), spruce = new THREE.Color('#466E52');
@@ -77,6 +79,7 @@ function buildHills(height: HeightField) {
       const x = xs[i], z = zs[j], y = height(x, z);
       const edge = distanceFromCity(x, z);
       xyz.push(x, y, z);
+      uv.push(x / GRID_COLS + 0.5, 0.5 - z / GRID_ROWS);
       const patches = noise(0.31 * x, 0.31 * z);
       color.copy(meadow).lerp(spruce, smoothstep(patches + y * 0.05, 0.25, 0.97))
         .lerp(grass, 1 - smoothstep(edge, 0, 2.5))
@@ -92,9 +95,10 @@ function buildHills(height: HeightField) {
   const geometry = new THREE.BufferGeometry();
   geometry.setAttribute('position', new THREE.Float32BufferAttribute(xyz, 3));
   geometry.setAttribute('color', new THREE.Float32BufferAttribute(colors, 3));
+  geometry.setAttribute('uv', new THREE.Float32BufferAttribute(uv, 2));
   geometry.setIndex(triangles);
   geometry.computeVertexNormals();
-  const mesh = new THREE.Mesh(geometry, new THREE.MeshStandardMaterial({ vertexColors: true, roughness: 1, flatShading: true }));
+  const mesh = new THREE.Mesh(geometry, new THREE.MeshStandardMaterial({ vertexColors: true, ...ground, flatShading: true }));
   mesh.receiveShadow = true;
   return mesh;
 }
@@ -132,14 +136,14 @@ function buildForest(height: HeightField, occupied: (x: number, z: number) => bo
   return forest;
 }
 
-export function buildSurroundings(group: THREE.Group, basin: Shoreline, ripples: THREE.Texture, cityHeight: HeightField) {
+export function buildSurroundings(group: THREE.Group, basin: Shoreline, maps: ValleySurfaceMaps, cityHeight: HeightField) {
   const height = makeHeightField(basin);
   const roads = buildRoads(group, height, cityHeight, basin.coastal);
-  group.add(buildHills(height), buildForest(height, roads.occupied));
+  group.add(buildHills(height, maps.ground), buildForest(height, roads.occupied));
 
   // The surrounding water meets the simulation's river at the same level and UV scale.
   const water = new THREE.MeshStandardMaterial({
-    color: '#7FB8CA', map: ripples, bumpMap: ripples, bumpScale: 0.32, roughness: 0.32,
+    color: '#7FB8CA', ...maps.water,
     emissive: '#367B8C', emissiveIntensity: 0.33,
   });
   for (const [x, z, w, d] of [[0, -62, 236, 100], [0, 62, 236, 100], [-68, 0, 100, 24], [68, 0, 100, 24]]) {
