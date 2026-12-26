@@ -8,6 +8,7 @@ import {
 import * as THREE from 'three';
 import { ArrowLeft } from 'lucide-react';
 import { createValleySurfaceMaps, type ValleySurfaceMaps } from './ValleySurfaceMaps';
+import { createValleyFog } from './ValleyFog';
 import { createGroundOcclusion, createValleyLighting, WATER_LEVEL } from './ValleyLighting';
 import { buildSurroundings } from './ValleySurroundings';
 import { OrbitControls } from 'three/examples/jsm/controls/OrbitControls.js';
@@ -1120,39 +1121,6 @@ function createTerrainTopTexture(scenario: ScenarioPreset): THREE.CanvasTexture 
   return tex;
 }
 
-function createValleyMist() {
-  const texture = makeTexture(512, 128, ctx => {
-    for (let i = 0; i < 90; i++) {
-      const x = 80 + (i * 53) % 352;
-      const y = 64 + 14 * Math.sin(i * 3.75);
-      const radius = 22 + (i * 13) % 25;
-      const gradient = ctx.createRadialGradient(x, y, 0, x, y, radius);
-      gradient.addColorStop(0, 'rgba(255,255,253,0.18)');
-      gradient.addColorStop(1, 'rgba(255,255,253,0)');
-      ctx.fillStyle = gradient;
-      ctx.fillRect(x - radius, y - radius, radius * 2, radius * 2);
-    }
-  });
-  const mist = new THREE.Group();
-  const material = new THREE.MeshBasicMaterial({
-    map: texture, transparent: true, opacity: 0.46, depthWrite: false, side: THREE.DoubleSide,
-  });
-  const geometry = new THREE.PlaneGeometry(25, 8);
-  for (const side of [-1, 1]) {
-    for (const offset of [-13, 7, 22]) {
-      const bank = new THREE.Mesh(geometry, material);
-      bank.rotation.x = -Math.PI / 2;
-      bank.position.set(offset, 4.4 + Math.abs(offset) * 0.14, side * (19 + Math.abs(offset) * 0.18));
-      mist.add(bank);
-      const flank = bank.clone();
-      flank.rotation.z = Math.PI / 2;
-      flank.position.set(side * 27, bank.position.y, offset);
-      mist.add(flank);
-    }
-  }
-  return mist;
-}
-
 // Hatched 14% crimson footprint texture for No-Fly Zone floor
 function createHatchTexture(): THREE.CanvasTexture {
   const size = 128;
@@ -1664,10 +1632,9 @@ export const AirspaceScene3D = forwardRef<AirspaceScene3DHandle, AirspaceScene3D
       const scene = new THREE.Scene();
       const sky = new THREE.Color('#D4E6E8');
       const vellum = new THREE.Color(PALETTE.vellum);
-      const mist = createValleyMist();
+      const volumetricFog = createValleyFog(window.innerWidth < 640);
       const fog = new THREE.Fog('#E6EFEE', 140, 320);
       scene.fog = fog;
-      scene.add(mist);
 
       // Camera
       const camera = new THREE.PerspectiveCamera(38, 1.6, 0.12, 420);
@@ -2499,7 +2466,7 @@ export const AirspaceScene3D = forwardRef<AirspaceScene3DHandle, AirspaceScene3D
       let rafId = 0;
       let lastMs = performance.now();
 
-      const excludedFromReflection = [routesGroup, zonesGroup, conflictGroup, previewGroup, droneIndicators, mist];
+      const excludedFromReflection = [routesGroup, zonesGroup, conflictGroup, previewGroup, droneIndicators];
       const tick = (nowMs: number) => {
         rafId = requestAnimationFrame(tick);
         const dt = clamp((nowMs - lastMs) / 1000, 0, 0.1);
@@ -2618,13 +2585,9 @@ export const AirspaceScene3D = forwardRef<AirspaceScene3DHandle, AirspaceScene3D
         if (landscape && !reducedMotion) updateTraffic?.(dt);
         frame.visible = studioFloor.visible = !landscape;
         scene.background = landscape ? sky : vellum;
-        mist.visible = atmosphere && landscape;
-        if (mist.visible && !reducedMotion) {
-          mist.position.x = Math.sin(nowMs * 0.00012) * 2.3;
-          mist.position.z = Math.cos(nowMs * 0.000095) * 1.4;
-        }
-        fog.near = distance + (atmosphere ? 2 : 42);
-        fog.far = distance + (atmosphere ? 36 : 108);
+        volumetricFog.update(atmosphere && landscape, reducedMotion ? 0 : dt);
+        fog.near = distance + (atmosphere ? 12 : 42);
+        fog.far = distance + (atmosphere ? 59 : 108);
         ambient.intensity = atmosphere ? 0.62 : 0.85;
         for (const sun of shadows.lights) {
           sun.color.set(atmosphere ? '#FFEACA' : '#FFFDF6');
@@ -2906,6 +2869,7 @@ export const AirspaceScene3D = forwardRef<AirspaceScene3DHandle, AirspaceScene3D
           }
         }
 
+        volumetricFog.apply(scene);
         lighting.reflect(scene, renderCamera, excludedFromReflection, nowMs, reducedMotion ? 0 : dt);
         renderer.render(scene, renderCamera);
       };
@@ -2925,6 +2889,7 @@ export const AirspaceScene3D = forwardRef<AirspaceScene3DHandle, AirspaceScene3D
         renderer.domElement.removeEventListener('pointermove', onPointerMove);
         renderer.domElement.removeEventListener('pointerdown', onPointerDown);
         renderer.domElement.removeEventListener('pointerup', onPointerUp);
+        volumetricFog.dispose();
         lighting.dispose();
         surfaceMaps.dispose();
         hatchTex.dispose();
