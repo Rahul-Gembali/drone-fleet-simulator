@@ -3,8 +3,8 @@
 Multi-objective flood-response drone fleet simulator for **IGNITE 2026 · Hard Problem Statement 3**.  
 Shows who takes over each inspection site, what the handoff costs, and how conflicts and battery reserves are enforced live on a daylight sectional chart.
 
-- **Live Demo (GitHub Pages):** https://rahul-gembali.github.io/hackathon-project/
-- **Repository:** https://github.com/Rahul-Gembali/hackathon-project
+- **Live Demo (GitHub Pages):** https://rahul-gembali.github.io/drone-fleet-simulator/
+- **Repository:** https://github.com/Rahul-Gembali/drone-fleet-simulator
 
 ---
 
@@ -52,7 +52,8 @@ Score = 45C + 30R + 20 max(0, 1 - T/1200) + 5(1 - E/B)
 
 ### Tech Stack
 - **Core Solver & State:** TypeScript (`src/engine/`, `src/state/`, `src/data/`), verified with Vitest.
-- **Cartography:** DPR-aware pure Canvas2D sectional chart (`src/components/canvas/`) with Swiss drafting tokens (`#F6F5F0` vellum, `#141517` ink, `#DCD8CC` contour, `#97CCDB` water, `#F9662C` action, `#D92D20` closure).
+- **3D map:** Three.js renders the valley with soft cascaded sun shadows and ground ambient occlusion baked from nearby structures and tree canopies. Foliage uses a thin-surface scattering approximation. Drone silhouettes use a Fresnel rim light.
+- **Water:** A shared mirrored camera provides planar reflections. Animated procedural caustics and Fresnel highlights follow the water surface. Reduced motion pauses the caustics and ripple flow.
 - **Flight Desk HUD:** React 19, Vite, Tailwind CSS v4, Radix UI (`Dialog`, `Tabs`, `Slider`), and `@liquid-glass` strictly on the floating Command Dock and contextual Map Inspector (with automatic matte Drafting Vellum fallback when WebGL2 is unavailable or reduced motion/transparency is requested).
 
 ---
@@ -63,12 +64,16 @@ Score = 45C + 30R + 20 max(0, 1 - T/1200) + 5(1 - E/B)
 npm install
 npm run dev          # http://localhost:5173
 npx tsc --noEmit     # Strict TypeScript check
-npx vitest run       # Unit tests across data, solver, and mission store
+npx vitest run       # Solver, state, scenario, and rendering tests
 npm run build        # Production bundle -> dist/
 npm run preview      # Preview production bundle locally
 ```
 
 ---
+
+## GitHub Pages
+
+The site is served from the root of the `gh-pages` branch. To refresh it after changing `main`, run `npm run build -- --base=/drone-fleet-simulator/` and publish the contents of `dist/` to that branch.
 
 ## Simulation Assumptions & Limitations
 

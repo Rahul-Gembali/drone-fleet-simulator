@@ -8,6 +8,7 @@ import {
 import * as THREE from 'three';
 import { ArrowLeft } from 'lucide-react';
 import { createValleySurfaceMaps, type ValleySurfaceMaps } from './ValleySurfaceMaps';
+import { createGroundOcclusion, createValleyLighting, WATER_LEVEL } from './ValleyLighting';
 import { buildSurroundings } from './ValleySurroundings';
 import { OrbitControls } from 'three/examples/jsm/controls/OrbitControls.js';
 import { RoundedBoxGeometry } from 'three/examples/jsm/geometries/RoundedBoxGeometry.js';
@@ -100,15 +101,15 @@ class ModelParts {
     this.origin = undefined;
   }
 
-  add(kind: 'box' | 'round' | 'ball' | 'fir' | 'roof' | 'hip' | 'lamp', color: string,
+  add(kind: 'box' | 'round' | 'ball' | 'fir' | 'leaf' | 'pine' | 'roof' | 'hip' | 'lamp', color: string,
       x: number, y: number, z: number, width: number, height: number, depth: number,
       pitch = 0, yaw = 0, roll = 0) {
     let batch = this.batches.get(kind);
     if (!batch) {
       let geometry: THREE.BufferGeometry;
       if (kind === 'round') geometry = new THREE.CylinderGeometry(0.5, 0.5, 1, 12);
-      else if (kind === 'ball' || kind === 'lamp') geometry = new THREE.IcosahedronGeometry(0.5, 1);
-      else if (kind === 'fir') geometry = new THREE.ConeGeometry(0.5, 1, 7);
+      else if (kind === 'ball' || kind === 'lamp' || kind === 'leaf') geometry = new THREE.IcosahedronGeometry(0.5, 1);
+      else if (kind === 'fir' || kind === 'pine') geometry = new THREE.ConeGeometry(0.5, 1, 7);
       else if (kind === 'roof' || kind === 'hip') {
         const roof = new THREE.BoxGeometry();
         const pos = roof.attributes.position;
@@ -139,6 +140,7 @@ class ModelParts {
       const material = light ? new THREE.MeshBasicMaterial({ toneMapped: false })
         : new THREE.MeshStandardMaterial({ roughness: 0.77, flatShading: true });
       const mesh = new THREE.InstancedMesh(batch.geometry, material, batch.transforms.length);
+      mesh.userData.foliage = kind === 'leaf' || kind === 'pine';
       batch.transforms.forEach((matrix, index) => {
         mesh.setMatrixAt(index, matrix);
         mesh.setColorAt(index, batch.colors[index]);
@@ -258,12 +260,14 @@ function buildBasin(group: THREE.Group, scenario: ScenarioPreset, maps: ValleySu
   const left = bank(near);
   const right = coastal ? () => span / 2 : bank(far);
   const paper = createTerrainTopTexture(scenario);
+  const ao = createGroundOcclusion();
+  const ground = { ...maps.ground, aoMap: ao.map };
   const rows = Array.from({ length: 97 }, (_, i) => length * (i / 96 - 0.5));
   for (const side of coastal ? [-1] : [-1, 1]) {
     const shore = side < 0 ? left : right;
     const outline = rows.map(u => point(u, shore(u)));
     outline.push(point(length / 2, side * span / 2), point(-length / 2, side * span / 2));
-    slab(group, outline, -0.84, 0, '#FFFFFF', paper, maps.ground);
+    slab(group, outline, -0.84, 0, '#FFFFFF', paper, ground);
   }
 
   const floor = new THREE.Mesh(new THREE.BoxGeometry(36, 0.16, 24),
@@ -281,7 +285,7 @@ function buildBasin(group: THREE.Group, scenario: ScenarioPreset, maps: ValleySu
       const depth = Math.min(v, coastal ? 1 : 1 - v);
       const color = shallow.clone().lerp(deep, Math.min(1, depth * 4))
         .lerp(foam, Math.max(0, 1 - depth * 22));
-      positions.push(p.x, -0.17, p.y);
+      positions.push(p.x, WATER_LEVEL, p.y);
       colors.push(color.r, color.g, color.b);
       uvs.push(p.x / 4, -p.y / 4);
       if (i && j) {
@@ -319,7 +323,7 @@ function buildBasin(group: THREE.Group, scenario: ScenarioPreset, maps: ValleySu
     face.position.set(span / 2, -0.42, 0);
     group.add(face);
   }
-  return { left, right, point, eastWest, coastal, paper };
+  return { left, right, point, eastWest, coastal, paper, ground, occlude: ao.occlude };
 }
 
 function buildTerraces(group: THREE.Group, parts: ModelParts, scenario: ScenarioPreset,
@@ -540,8 +544,8 @@ function furnishRoads(group: THREE.Group, roads: ReturnType<typeof buildSurround
         const h = 0.57 + (variant % 7) * 0.064;
         const leaf = ['#377052', '#67874D', '#BC8D38', '#8D9C4C'][variant % 7 % 4];
         parts.add('round', '#745139', 0.59, h * 0.22, 0.53, 0.064, h * 0.52, 0.064);
-        parts.add('ball', leaf, 0.59, h * 0.68, 0.53, h * 0.57, h * 0.78, h * 0.61);
-        parts.add('ball', leaf, 0.5, h * 0.56, 0.63, h * 0.46, h * 0.46, h * 0.44);
+        parts.add('leaf', leaf, 0.59, h * 0.68, 0.53, h * 0.57, h * 0.78, h * 0.61);
+        parts.add('leaf', leaf, 0.5, h * 0.56, 0.63, h * 0.46, h * 0.46, h * 0.44);
       }
     });
   }
@@ -571,7 +575,7 @@ function furnishRoads(group: THREE.Group, roads: ReturnType<typeof buildSurround
 function populateValley(group: THREE.Group, scenario: ScenarioPreset, maps: ValleySurfaceMaps, tasks: MissionTask[]) {
   const basin = buildBasin(group, scenario, maps);
   const parts = new ModelParts();
-  const elevation = buildTerraces(group, parts, scenario, basin.paper, maps.ground);
+  const elevation = buildTerraces(group, parts, scenario, basin.paper, basin.ground);
   let seed = 2308;
   const random = () => {
     seed = (seed * 16807) % 2147483647;
@@ -631,13 +635,14 @@ function populateValley(group: THREE.Group, scenario: ScenarioPreset, maps: Vall
     const color = ['#2B5944', '#467156', '#7D914B', '#A0A55B', '#C48B37', '#46644B'][Math.floor(random() * 6)];
     const fir = random() < 0.42;
     if (!available(x, z, 0.19)) return;
+    basin.occlude(x, z, size * 0.46, size * 0.48);
     parts.add('round', '#795C40', x, y + size * 0.23, z, 0.07, size * 0.47, 0.07);
-    parts.add(fir ? 'fir' : 'ball', color, x, y + size * 0.61, z, size * 0.62, size * 0.87, size * 0.62);
+    parts.add(fir ? 'pine' : 'leaf', color, x, y + size * 0.61, z, size * 0.62, size * 0.87, size * 0.62);
     if (fir) {
-      parts.add('fir', color, x, y + size * 0.89, z, size * 0.47, size * 0.82, size * 0.47);
+      parts.add('pine', color, x, y + size * 0.89, z, size * 0.47, size * 0.82, size * 0.47);
     } else {
       for (const sign of [-1, 1]) {
-        parts.add('ball', color, x + sign * size * 0.19, y + size * (0.62 + sign * 0.08),
+        parts.add('leaf', color, x + sign * size * 0.19, y + size * (0.62 + sign * 0.08),
           z - sign * size * 0.09, size * 0.44, size * 0.56, size * 0.48);
       }
     }
@@ -657,8 +662,10 @@ function populateValley(group: THREE.Group, scenario: ScenarioPreset, maps: Vall
         const y = elevation(x, z);
         if (!available(x, z, 0.78)) continue;
         if (radius < 4.55 && random() < 0.87) {
+          basin.occlude(x, z, 1.02, 0.64);
           tower(group, parts, facade, x, y, z, 1.28 + (1 - radius / 5) * (2.5 + random() * 3.3), serial);
         } else if (!park && random() < 0.79) {
+          basin.occlude(x, z, 0.78, 0.53);
           const outer = Math.hypot(x / 18, z / 12) > 0.94;
           const yaw = outer ? 0.48 * Math.sign(x * z) + Math.sin(serial) * 0.18 : 0;
           parts.at(x, y, z, yaw, () => {
@@ -683,6 +690,7 @@ function populateValley(group: THREE.Group, scenario: ScenarioPreset, maps: Vall
     }
   }
   parts.mount(group);
+  for (const site of reserved) basin.occlude(site.x, site.z, 0.79, 0.54);
   return { elevation, basin };
 }
 
@@ -1641,7 +1649,8 @@ export const AirspaceScene3D = forwardRef<AirspaceScene3DHandle, AirspaceScene3D
       const renderer = new THREE.WebGLRenderer({ antialias: true, alpha: false, powerPreference: 'high-performance' });
       renderer.setPixelRatio(Math.min(window.devicePixelRatio || 1, 2));
       renderer.shadowMap.enabled = true;
-      renderer.shadowMap.type = THREE.PCFSoftShadowMap;
+      // The PCF kernel honors the per-cascade radius in this Three.js release.
+      renderer.shadowMap.type = THREE.PCFShadowMap;
       renderer.toneMapping = THREE.ACESFilmicToneMapping;
       renderer.toneMappingExposure = 1.17;
       renderer.outputColorSpace = THREE.SRGBColorSpace;
@@ -1755,15 +1764,19 @@ export const AirspaceScene3D = forwardRef<AirspaceScene3DHandle, AirspaceScene3D
         lightDirection: new THREE.Vector3(0.52, -1, -0.46).normalize(),
         lightIntensity: 1.4, lightFar: 350, lightMargin: 45,
       });
+      shadows.fade = true;
+      shadows.updateFrustums();
       for (const sun of shadows.lights) {
         sun.color.set('#FFFDF6');
-        sun.shadow.radius = 3.5;
+        sun.shadow.radius = sun.shadow.mapSize.x / 800;
         sun.shadow.normalBias = 0.022;
       }
+      const surfaceMaps = createValleySurfaceMaps();
+      const lighting = createValleyLighting(renderer, surfaceMaps, shadows);
       const lightMeshes = (root: THREE.Object3D) => {
         root.traverse(obj => {
-          if (obj instanceof THREE.Mesh && obj.material instanceof THREE.MeshStandardMaterial
-              && !shadows.shaders.has(obj.material)) shadows.setupMaterial(obj.material);
+          if (!(obj instanceof THREE.Mesh && obj.material instanceof THREE.MeshStandardMaterial)) return;
+          lighting.setup(obj, obj.material, root instanceof DroneModel3D);
         });
       };
       const ambient = new THREE.AmbientLight('#DCE4EC', 0.65);
@@ -1786,7 +1799,7 @@ export const AirspaceScene3D = forwardRef<AirspaceScene3DHandle, AirspaceScene3D
       const routesGroup = new THREE.Group();
       const tasksGroup = new THREE.Group();
       const depotsGroup = new THREE.Group();
-      const dronesGroup = new THREE.Group();
+      const droneIndicators = new THREE.Group();
       const conflictGroup = new THREE.Group();
       const previewGroup = new THREE.Group();
       scene.add(
@@ -1795,13 +1808,12 @@ export const AirspaceScene3D = forwardRef<AirspaceScene3DHandle, AirspaceScene3D
         routesGroup,
         depotsGroup,
         tasksGroup,
-        dronesGroup,
+        droneIndicators,
         conflictGroup,
         previewGroup,
       );
 
       // Shared textures
-      const surfaceMaps = createValleySurfaceMaps();
       const hatchTex = createHatchTexture();
       const shadowDiscTex = createShadowDiscTexture();
       const frame = new THREE.Group();
@@ -1914,6 +1926,7 @@ export const AirspaceScene3D = forwardRef<AirspaceScene3DHandle, AirspaceScene3D
           surroundingScenario = scenario.id;
         }
         lightMeshes(scenarioReliefGroup);
+        lighting.rebuild();
         for (const drone of scenario.drones) {
           const pad = new THREE.Mesh(
             new THREE.CylinderGeometry(0.58, 0.68, 0.07, 4),
@@ -1941,7 +1954,7 @@ export const AirspaceScene3D = forwardRef<AirspaceScene3DHandle, AirspaceScene3D
         for (const drone of drones) {
           if (droneVisuals.has(drone.id)) continue;
           const craft = new DroneModel3D(drone.id, drone.color);
-          dronesGroup.add(craft);
+          scene.add(craft);
           lightMeshes(craft);
 
           const haloRing = new THREE.Mesh(
@@ -1954,7 +1967,7 @@ export const AirspaceScene3D = forwardRef<AirspaceScene3DHandle, AirspaceScene3D
             }),
           );
           haloRing.rotation.x = -Math.PI / 2;
-          dronesGroup.add(haloRing);
+          droneIndicators.add(haloRing);
 
           const shadowDisc = new THREE.Mesh(
             new THREE.PlaneGeometry(2.6, 2.6),
@@ -1962,7 +1975,7 @@ export const AirspaceScene3D = forwardRef<AirspaceScene3DHandle, AirspaceScene3D
           );
           shadowDisc.rotation.x = -Math.PI / 2;
           shadowDisc.position.y = 0.06;
-          dronesGroup.add(shadowDisc);
+          droneIndicators.add(shadowDisc);
 
           const coneGeo = new THREE.ConeGeometry(1.4, 3.2, 24, 1, true);
           const scanCone = new THREE.Mesh(
@@ -1979,7 +1992,7 @@ export const AirspaceScene3D = forwardRef<AirspaceScene3DHandle, AirspaceScene3D
             new THREE.MeshBasicMaterial({ transparent: true, opacity: 0.45, depthWrite: false, side: THREE.DoubleSide }));
           scanCone.add(sweep);
           scanCone.visible = false;
-          dronesGroup.add(scanCone);
+          droneIndicators.add(scanCone);
 
           const holdRing = new THREE.Mesh(
             new THREE.TorusGeometry(1.25, 0.055, 8, 32),
@@ -1987,7 +2000,7 @@ export const AirspaceScene3D = forwardRef<AirspaceScene3DHandle, AirspaceScene3D
           );
           holdRing.rotation.x = Math.PI / 2;
           holdRing.visible = false;
-          dronesGroup.add(holdRing);
+          droneIndicators.add(holdRing);
 
           droneVisuals.set(drone.id, {
             id: drone.id,
@@ -2485,6 +2498,7 @@ export const AirspaceScene3D = forwardRef<AirspaceScene3DHandle, AirspaceScene3D
       let rafId = 0;
       let lastMs = performance.now();
 
+      const excludedFromReflection = [routesGroup, zonesGroup, conflictGroup, previewGroup, droneIndicators, mist];
       const tick = (nowMs: number) => {
         rafId = requestAnimationFrame(tick);
         const dt = clamp((nowMs - lastMs) / 1000, 0, 0.1);
@@ -2891,6 +2905,7 @@ export const AirspaceScene3D = forwardRef<AirspaceScene3DHandle, AirspaceScene3D
           }
         }
 
+        lighting.reflect(scene, renderCamera, excludedFromReflection, nowMs, reducedMotion ? 0 : dt);
         renderer.render(scene, renderCamera);
       };
 
@@ -2909,6 +2924,7 @@ export const AirspaceScene3D = forwardRef<AirspaceScene3DHandle, AirspaceScene3D
         renderer.domElement.removeEventListener('pointermove', onPointerMove);
         renderer.domElement.removeEventListener('pointerdown', onPointerDown);
         renderer.domElement.removeEventListener('pointerup', onPointerUp);
+        lighting.dispose();
         surfaceMaps.dispose();
         hatchTex.dispose();
         shadowDiscTex.dispose();

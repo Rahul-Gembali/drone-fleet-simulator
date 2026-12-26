@@ -4,7 +4,7 @@ import react from '@vitejs/plugin-react';
 import tailwindcss from '@tailwindcss/vite';
 
 export default defineConfig({
-  base: process.env.GITHUB_ACTIONS ? '/hackathon-project/' : '/',
+  base: process.env.GITHUB_ACTIONS ? '/drone-fleet-simulator/' : '/',
   plugins: [react(), tailwindcss()],
   resolve: {
     alias: {

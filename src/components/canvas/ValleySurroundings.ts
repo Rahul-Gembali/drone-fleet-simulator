@@ -1,5 +1,6 @@
 import * as THREE from 'three';
 import type { ValleySurfaceMaps } from './ValleySurfaceMaps';
+import { createGroundOcclusion, WATER_LEVEL } from './ValleyLighting';
 import { buildRoads } from './ValleyRoads';
 import { GRID_COLS, GRID_ROWS } from '../../config/constants';
 
@@ -103,7 +104,8 @@ function buildHills(height: HeightField, ground: ValleySurfaceMaps['ground']) {
   return mesh;
 }
 
-function buildForest(height: HeightField, occupied: (x: number, z: number) => boolean) {
+function buildForest(height: HeightField, occlude: ReturnType<typeof createGroundOcclusion>['occlude'],
+    occupied: (x: number, z: number) => boolean) {
   const trees: THREE.Matrix4[] = [];
   const colors: THREE.Color[] = [];
   const needles = new THREE.Color('#19483C'), tips = new THREE.Color('#759852');
@@ -115,6 +117,7 @@ function buildForest(height: HeightField, occupied: (x: number, z: number) => bo
     const y = height(x, z);
     if (y < -0.02 || noise(x * 0.26, z * 0.26) < 0.34 + hash(i, 5) * 0.21) continue;
     const h = 0.42 + hash(i, 12) * 1.27;
+    occlude(x, z, h * 0.44, h * 0.5);
     const color = needles.clone().lerp(tips, hash(i, 3) * 0.77);
     pose.rotation.y = i * 0.7;
     for (const tier of [0, 1]) {
@@ -132,6 +135,7 @@ function buildForest(height: HeightField, occupied: (x: number, z: number) => bo
     forest.setMatrixAt(index, matrix);
     forest.setColorAt(index, colors[index]);
   });
+  forest.userData.foliage = true;
   forest.castShadow = forest.receiveShadow = true;
   return forest;
 }
@@ -139,7 +143,10 @@ function buildForest(height: HeightField, occupied: (x: number, z: number) => bo
 export function buildSurroundings(group: THREE.Group, basin: Shoreline, maps: ValleySurfaceMaps, cityHeight: HeightField) {
   const height = makeHeightField(basin);
   const roads = buildRoads(group, height, cityHeight, basin.coastal);
-  group.add(buildHills(height, maps.ground), buildForest(height, roads.occupied));
+  const ao = createGroundOcclusion();
+  for (const lot of roads.lots) ao.occlude(lot.x, lot.z, 0.84, 0.6);
+  const ground = { ...maps.ground, aoMap: ao.map };
+  group.add(buildHills(height, ground), buildForest(height, ao.occlude, roads.occupied));
 
   // The surrounding water meets the simulation's river at the same level and UV scale.
   const water = new THREE.MeshStandardMaterial({
@@ -149,7 +156,7 @@ export function buildSurroundings(group: THREE.Group, basin: Shoreline, maps: Va
   for (const [x, z, w, d] of [[0, -62, 236, 100], [0, 62, 236, 100], [-68, 0, 100, 24], [68, 0, 100, 24]]) {
     const plane = new THREE.PlaneGeometry(w, d);
     plane.rotateX(-Math.PI / 2);
-    plane.translate(x, -0.17, z);
+    plane.translate(x, WATER_LEVEL, z);
     const { position, uv } = plane.attributes;
     for (let i = 0; i < position.count; i++) uv.setXY(i, position.getX(i) / 4, -position.getZ(i) / 4);
     group.add(new THREE.Mesh(plane, water));
