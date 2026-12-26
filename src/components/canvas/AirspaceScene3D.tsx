@@ -301,10 +301,11 @@ function buildBasin(group: THREE.Group, scenario: ScenarioPreset, maps: ValleySu
   surface.setAttribute('uv', new THREE.Float32BufferAttribute(uvs, 2));
   surface.setIndex(indices);
   surface.computeVertexNormals();
-  const water = new THREE.Mesh(surface, new THREE.MeshPhysicalMaterial({
+  // Match the surrounding ocean at the grid boundary. Vertex colors carry
+  // shallow-water depth without blending the riverbed into the open sea.
+  const water = new THREE.Mesh(surface, new THREE.MeshStandardMaterial({
     vertexColors: true, ...maps.water,
-    emissive: '#367B8C', emissiveIntensity: 0.33, transparent: true, opacity: 0.86,
-    side: THREE.DoubleSide, depthWrite: false, thickness: 0.5, attenuationColor: deep, attenuationDistance: 1.3,
+    emissive: '#367B8C', emissiveIntensity: 0.33, side: THREE.DoubleSide,
   }));
   water.receiveShadow = true;
   group.add(water);
