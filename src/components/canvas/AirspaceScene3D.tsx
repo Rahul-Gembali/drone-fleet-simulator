@@ -6,11 +6,13 @@ import {
   useState,
 } from 'react';
 import * as THREE from 'three';
-import { ArrowLeft } from 'lucide-react';
+import { ArrowLeft, Orbit, Hand, Eye, Plus, Minus, LocateFixed } from 'lucide-react';
 import { createValleySurfaceMaps, type ValleySurfaceMaps } from './ValleySurfaceMaps';
+import { createNavigation, type NavigationMode } from './ValleyCamera';
+import { createFinishLibrary, daylightSky, skyDome } from './ValleyMaterials';
 import { createValleyFog } from './ValleyFog';
 import { createGroundOcclusion, createValleyLighting, WATER_LEVEL } from './ValleyLighting';
-import { buildSurroundings } from './ValleySurroundings';
+import { buildSurroundings, pineCrown } from './ValleySurroundings';
 import { OrbitControls } from 'three/examples/jsm/controls/OrbitControls.js';
 import { RoundedBoxGeometry } from 'three/examples/jsm/geometries/RoundedBoxGeometry.js';
 import { CSM } from 'three/examples/jsm/csm/CSM.js';
@@ -102,15 +104,16 @@ class ModelParts {
     this.origin = undefined;
   }
 
-  add(kind: 'box' | 'round' | 'ball' | 'fir' | 'leaf' | 'pine' | 'roof' | 'hip' | 'lamp', color: string,
+  add(kind: 'box' | 'glass' | 'steel' | 'alloy' | 'round' | 'ball' | 'fir' | 'leaf' | 'pine' | 'roof' | 'hip' | 'lamp', color: string,
       x: number, y: number, z: number, width: number, height: number, depth: number,
       pitch = 0, yaw = 0, roll = 0) {
     let batch = this.batches.get(kind);
     if (!batch) {
       let geometry: THREE.BufferGeometry;
-      if (kind === 'round') geometry = new THREE.CylinderGeometry(0.5, 0.5, 1, 12);
+      if (kind === 'round' || kind === 'alloy') geometry = new THREE.CylinderGeometry(0.5, 0.5, 1, kind === 'alloy' ? 32 : 16);
       else if (kind === 'ball' || kind === 'lamp' || kind === 'leaf') geometry = new THREE.IcosahedronGeometry(0.5, 1);
-      else if (kind === 'fir' || kind === 'pine') geometry = new THREE.ConeGeometry(0.5, 1, 7);
+      else if (kind === 'pine') geometry = pineCrown();
+      else if (kind === 'fir') geometry = new THREE.ConeGeometry(0.5, 1, 12);
       else if (kind === 'roof' || kind === 'hip') {
         const roof = new THREE.BoxGeometry();
         const pos = roof.attributes.position;
@@ -139,8 +142,12 @@ class ModelParts {
     for (const [kind, batch] of this.batches) {
       const light = kind === 'lamp';
       const material = light ? new THREE.MeshBasicMaterial({ toneMapped: false })
-        : new THREE.MeshStandardMaterial({ roughness: 0.77, flatShading: true });
+        : kind === 'glass' ? new THREE.MeshPhysicalMaterial({ ior: 1.52 })
+        : new THREE.MeshStandardMaterial({ roughness: 0.77, vertexColors: kind === 'pine', flatShading: kind === 'leaf' });
       const mesh = new THREE.InstancedMesh(batch.geometry, material, batch.transforms.length);
+      mesh.userData.finish = kind === 'hip' || kind === 'roof' ? 'tile'
+        : kind === 'alloy' || kind === 'steel' ? 'alloy' : kind === 'glass' ? 'glass'
+        : kind === 'box' ? (parent instanceof DroneModel3D ? 'paint' : 'plaster') : undefined;
       mesh.userData.foliage = kind === 'leaf' || kind === 'pine';
       batch.transforms.forEach((matrix, index) => {
         mesh.setMatrixAt(index, matrix);
@@ -396,8 +403,8 @@ function house(parts: ModelParts, x: number, y: number, z: number, variant: numb
     const windowX = x + w * 0.31 * side;
     for (let floor = 0; floor < floors; floor++) {
       const level = y + (0.26 + floor * 0.34) * scale;
-      parts.add('box', '#35515C', windowX, level, z, w * 0.155, 0.17 * scale, d + 0.018);
-      parts.add('box', '#35515C', x, level, z + d * side * 0.22, w + 0.018, 0.16 * scale, 0.12);
+      parts.add('glass', '#35515C', windowX, level, z, w * 0.155, 0.17 * scale, d + 0.018);
+      parts.add('glass', '#35515C', x, level, z + d * side * 0.22, w + 0.018, 0.16 * scale, 0.12);
       parts.add('box', '#FFEDC4', windowX, level, front + 0.012, 0.014, 0.17 * scale, 0.022);
       parts.add('box', trim, windowX, level - 0.092 * scale, front + 0.017, 0.21 * scale, 0.028, 0.055);
     }
@@ -411,10 +418,10 @@ function house(parts: ModelParts, x: number, y: number, z: number, variant: numb
   }
   if (variant % 3 === 0 || scale > 1) {
     for (const dx of [0.06, 0.27]) {
-      parts.add('box', '#28455E', x + w * dx, eaves + 0.19 * scale, z + d * 0.31, w * 0.19, 0.022, d * 0.51, 0.67);
+      parts.add('glass', '#28455E', x + w * dx, eaves + 0.19 * scale, z + d * 0.31, w * 0.19, 0.022, d * 0.51, 0.67);
     }
     parts.add('box', walls, x - w * 0.22, eaves + 0.13 * scale, z + d * 0.35, w * 0.18, 0.19 * scale, d * 0.36);
-    parts.add('box', '#42596B', x - w * 0.22, eaves + 0.15 * scale, z + d * 0.54, w * 0.1, 0.09 * scale, 0.015);
+    parts.add('glass', '#42596B', x - w * 0.22, eaves + 0.15 * scale, z + d * 0.54, w * 0.1, 0.09 * scale, 0.015);
     parts.add('roof', roof, x - w * 0.22, eaves + 0.27 * scale, z + d * 0.36, d * 0.45, 0.105 * scale, w * 0.26, 0, Math.PI / 2);
   }
 }
@@ -444,15 +451,15 @@ function makeFacade() {
 function tower(group: THREE.Group, parts: ModelParts, facade: THREE.Texture,
     x: number, y: number, z: number, h: number, variant: number) {
   const style = variant % 4;
-  const shell = new THREE.MeshStandardMaterial({
-    map: facade, metalness: 0.09, roughness: 0.22,
+  const shell = new THREE.MeshPhysicalMaterial({
+    map: facade, ior: 1.52,
     color: ['#E9F6FB', '#BADDD8', '#F0D6BB', '#C4D9F9'][style],
   });
   const trim = ['#FAF6E7', '#426663', '#AE7650', '#E0DFD5'][style];
   let width = 1.09 + (variant % 3) * 0.07;
   const tiers = h > 3.4 ? [0.46, 0.34, 0.2] : h > 2.1 ? [0.66, 0.34] : [1];
   parts.add('box', '#B4B5AB', x, y + 0.05, z, 1.47, 0.1, 1.32);
-  parts.add('box', '#32414B', x, y + 0.19, z + 0.52, 0.53, 0.37, 0.19);
+  parts.add('glass', '#32414B', x, y + 0.19, z + 0.52, 0.53, 0.37, 0.19);
   parts.add('box', trim, x, y + 0.4, z + 0.55, 0.69, 0.045, 0.24);
   for (const fraction of tiers) {
     const height = h * fraction;
@@ -464,6 +471,7 @@ function tower(group: THREE.Group, parts: ModelParts, facade: THREE.Texture,
       uv.setY(i, uv.getY(i) * floors / 12 + (12 - floors) / 12);
     }
     const block = new THREE.Mesh(geometry, shell);
+    block.userData.finish = 'glass';
     block.castShadow = block.receiveShadow = true;
     block.position.set(x, y + height / 2, z);
     group.add(block);
@@ -518,15 +526,15 @@ function bridge(parts: ModelParts, basin: ReturnType<typeof buildBasin>, u: numb
   const steps = 12;
   const arch = (i: number) => 0.26 + (truss ? (i % 2) * 0.58 : Math.sin(Math.PI * i / steps) * 0.88);
   for (const side of [-0.34, 0.34]) {
-    parts.add('box', steel, center.x + (basin.eastWest ? side : 0), truss ? 0.84 : 0.29,
+    parts.add('steel', steel, center.x + (basin.eastWest ? side : 0), truss ? 0.84 : 0.29,
       center.y + (basin.eastWest ? 0 : side), length, 0.065, 0.06, 0, yaw);
     for (let i = 0; i < steps; i++) {
       const p = basin.point(u + side, start + (i + 0.5) * length / steps);
       const dy = arch(i + 1) - arch(i);
       const mid = arch(i) + dy / 2;
-      parts.add('box', steel, p.x, mid, p.y, Math.hypot(length / steps, dy) + 0.035, 0.072, 0.064,
+      parts.add('steel', steel, p.x, mid, p.y, Math.hypot(length / steps, dy) + 0.035, 0.072, 0.064,
         0, yaw, Math.atan2(dy, length / steps));
-      if (!truss) parts.add('box', steel, p.x, mid / 2 + 0.1, p.y, 0.036, mid - 0.2, 0.036);
+      if (!truss) parts.add('steel', steel, p.x, mid / 2 + 0.1, p.y, 0.036, mid - 0.2, 0.036);
     }
   }
 }
@@ -718,16 +726,9 @@ class DroneModel3D extends THREE.Group {
     const parts = new ModelParts();
     const design = DRONE_DESIGNS[id];
     this.noseDepth = design.length / 2 + 0.18;
-    const carbon = makeTexture(32, 32, ctx => {
-      ctx.fillStyle = '#202C37';
-      ctx.fillRect(0, 0, 32, 32);
-      ctx.fillStyle = '#39444A';
-      ctx.fillRect(0, 0, 16, 16);
-      ctx.fillRect(16, 16, 16, 16);
-    });
-    carbon.repeat.set(7, 13);
     const body = new THREE.Mesh(new RoundedBoxGeometry(design.width, design.height, design.length, 4, design.height * 0.46),
-      new THREE.MeshStandardMaterial({ map: carbon, roughness: 0.36, metalness: 0.25 }));
+      new THREE.MeshPhysicalMaterial({ color: '#435461', ior: 1.55 }));
+    body.userData.finish = 'carbon';
     body.castShadow = true;
     this.add(body);
     const { accent } = design;
@@ -735,7 +736,8 @@ class DroneModel3D extends THREE.Group {
     const shellBase = design.height / 2;
     const graphite = '#1E2931', white = '#FFF9E9';
     const shell = new THREE.Mesh(new RoundedBoxGeometry(design.width * 0.88, design.height * 0.49, design.length * 0.86, 4, design.height * 0.23),
-      new THREE.MeshStandardMaterial({ color: design.shell, roughness: 0.32, metalness: 0.06 }));
+      new THREE.MeshPhysicalMaterial({ color: design.shell, ior: 1.5 }));
+    shell.userData.finish = 'paint';
     shell.position.set(0, shellBase * 0.88, 0.044);
     shell.castShadow = true;
     this.add(shell);
@@ -778,12 +780,19 @@ class DroneModel3D extends THREE.Group {
         parts.add('box', '#586673', x * 0.55, -0.045, z * 0.55, armLength * 0.87, 0.038, 0.09, 0, yaw);
         parts.add('box', accent, x * 0.69, 0.12, z * 0.69, armLength * 0.28, 0.055, 0.195, 0, yaw);
         parts.add('round', graphite, x, 0.078, z, 0.34, 0.26, 0.34);
-        parts.add('round', '#A8B3B7', x, 0.195, z, 0.275, 0.095, 0.275);
-        parts.add('round', '#AC7849', x, 0.047, z, 0.302, 0.062, 0.302);
-        parts.add('round', '#263945', x, 0.248, z, 0.22, 0.038, 0.22);
+        parts.add('alloy', '#A8B3B7', x, 0.195, z, 0.275, 0.095, 0.275);
+        parts.add('alloy', '#AC7849', x, 0.047, z, 0.302, 0.062, 0.302);
+        parts.add('alloy', '#263945', x, 0.248, z, 0.22, 0.038, 0.22);
         parts.add('round', accent, x, 0.31, z, 0.132, 0.1, 0.132);
         for (const offset of [-0.075, 0.075]) {
-          parts.add('round', '#ECEDE0', x + offset, 0.26, z + offset, 0.024, 0.02, 0.024);
+          parts.add('alloy', '#ECEDE0', x + offset, 0.26, z + offset, 0.024, 0.02, 0.024);
+        }
+        // Exposed copper windings and machined motor vents.
+        for (let n = 0; n < 12; n++) {
+          const angle = n * Math.PI / 6;
+          const dx = Math.sin(angle), dz = Math.cos(angle);
+          parts.add('steel', '#AD6D3F', x + 0.152 * dx, 0.125, z + 0.152 * dz, 0.037, 0.058, 0.042, 0, angle);
+          parts.add('box', '#192933', x + 0.126 * dx, 0.226, z + 0.126 * dz, 0.025, 0.024, 0.03, 0, angle);
         }
         const rotor = new THREE.Group();
         rotor.position.set(x, 0.29, z);
@@ -807,8 +816,13 @@ class DroneModel3D extends THREE.Group {
     }
     const nose = -design.length / 2;
     parts.add('round', '#252F38', 0, -0.038, nose, 0.25, 0.14, 0.25, Math.PI / 2);
-    parts.add('round', '#738C96', 0, -0.038, nose - 0.073, 0.178, 0.04, 0.178, Math.PI / 2);
-    parts.add('round', '#295775', 0, -0.038, nose - 0.108, 0.128, 0.035, 0.128, Math.PI / 2);
+    parts.add('alloy', '#738C96', 0, -0.038, nose - 0.073, 0.178, 0.04, 0.178, Math.PI / 2);
+    const lens = new THREE.Mesh(new THREE.SphereGeometry(0.067, 24, 14),
+      new THREE.MeshPhysicalMaterial({ color: '#123450', ior: 1.61, iridescence: 0.42 }));
+    lens.scale.z = 0.43;
+    lens.position.set(0, -0.038, nose - 0.108);
+    lens.userData.finish = 'glass';
+    this.add(lens);
     parts.add('ball', '#8ED2E3', -0.022, -0.008, nose - 0.128, 0.042, 0.025, 0.019);
     plaque(this, id, 0, shellBase * 1.41 + 0.022, 0.18, 0.29);
     this.children.at(-1)!.rotation.x = -Math.PI / 2;
@@ -994,17 +1008,27 @@ function createTerrainTopTexture(scenario: ScenarioPreset): THREE.CanvasTexture 
   ctx.fillRect(0, 0, 2, 2);
   ctx.restore();
 
-  // Subtle paper grain speckle
+  // Vary the meadow color across scales so low views retain surface detail.
   let seed = 4219;
   const rand = () => {
     seed = (seed * 16807) % 2147483647;
     return (seed - 1) / 2147483646;
   };
-  ctx.fillStyle = 'rgba(20, 21, 23, 0.025)';
-  for (let i = 0; i < 38000; i++) {
-    const px = rand() * cw;
-    const py = rand() * ch;
-    ctx.fillRect(px, py, 2, 2);
+  for (const scale of [28, 7, 2]) {
+    const patch = document.createElement('canvas');
+    patch.width = Math.ceil(cw / scale);
+    patch.height = Math.ceil(ch / scale);
+    const layer = patch.getContext('2d')!;
+    const pixels = layer.createImageData(patch.width, patch.height);
+    for (let i = 0; i < pixels.data.length; i += 4) {
+      const warm = rand() > 0.66;
+      pixels.data[i] = warm ? 190 : 43;
+      pixels.data[i + 1] = warm ? 162 : 81;
+      pixels.data[i + 2] = warm ? 100 : 33;
+      pixels.data[i + 3] = rand() ** 2 * (scale === 2 ? 85 : 57);
+    }
+    layer.putImageData(pixels, 0, 0);
+    ctx.drawImage(patch, 0, 0, cw, ch);
   }
 
   // Minor 100 m etched grid lines
@@ -1172,7 +1196,7 @@ function addPracticeStopDetails(group: THREE.Group, model: PracticeStop['model']
       parts.add('round', steel, x, 0.53, z, 0.062, 0.94, 0.062);
     }
     for (const z of [-0.24, 0.24]) {
-      for (const sign of [-1, 1]) parts.add('box', steel, 0, 0.57, z, 0.036, 0.86, 0.036,
+      for (const sign of [-1, 1]) parts.add('steel', steel, 0, 0.57, z, 0.036, 0.86, 0.036,
         0, 0, sign * 0.58);
     }
     parts.add('round', '#5E8388', 0, 1.16, 0, 0.81, 0.49, 0.81);
@@ -1198,8 +1222,8 @@ function addPracticeStopDetails(group: THREE.Group, model: PracticeStop['model']
       }
       for (const x of [-0.53, -0.26, 0, 0.26, 0.53]) {
         for (const side of [-1, 1]) {
-          parts.add('box', steel, x, 0.23, z + side * 0.224, 0.023, 0.30, 0.024);
-          parts.add('box', steel, x, 0.47, z + side * 0.117, 0.022, 0.024, 0.275,
+          parts.add('steel', steel, x, 0.23, z + side * 0.224, 0.023, 0.30, 0.024);
+          parts.add('steel', steel, x, 0.47, z + side * 0.117, 0.022, 0.024, 0.275,
             side * 0.66);
         }
       }
@@ -1208,7 +1232,7 @@ function addPracticeStopDetails(group: THREE.Group, model: PracticeStop['model']
   } else if (model === 'solar') {
     for (const row of [-0.29, 0.12]) {
       for (const x of [-0.35, 0, 0.35]) {
-        parts.add('box', steel, x, 0.165, row, 0.048, 0.18, 0.055);
+        parts.add('steel', steel, x, 0.165, row, 0.048, 0.18, 0.055);
         parts.at(x, 0.275, row, 0, () => {
           parts.add('box', '#C8C6B5', 0, 0, 0, 0.324, 0.036, 0.30, -0.36);
           parts.add('box', '#234865', 0, 0.022, 0, 0.301, 0.021, 0.276, -0.36);
@@ -1562,6 +1586,12 @@ export const AirspaceScene3D = forwardRef<AirspaceScene3DHandle, AirspaceScene3D
   function AirspaceScene3D({ className, cameraMode, layers, onAnchorPositionChange, onFirstPersonChange }, ref) {
     const containerRef = useRef<HTMLDivElement | null>(null);
     const overlayRef = useRef<HTMLDivElement | null>(null);
+    const navigationRef = useRef<ReturnType<typeof createNavigation> | null>(null);
+    const [navigationMode, setNavigationMode] = useState<NavigationMode>('orbit');
+    const switchMode = (mode: NavigationMode) => {
+      navigationRef.current?.setMode(mode);
+      setNavigationMode(mode);
+    };
     const [cursor, setCursor] = useState('grab');
     const [inspectionView, setInspectionView] = useState<Inspection | null>(null);
     const [firstPersonView, setFirstPersonView] = useState(false);
@@ -1630,21 +1660,27 @@ export const AirspaceScene3D = forwardRef<AirspaceScene3DHandle, AirspaceScene3D
       container.appendChild(renderer.domElement);
 
       const scene = new THREE.Scene();
-      const sky = new THREE.Color('#D4E6E8');
+      const sky = daylightSky();
+      scene.environment = sky;
+      scene.environmentIntensity = 0.73;
+      const dome = skyDome(sky);
+      scene.add(dome);
       const vellum = new THREE.Color(PALETTE.vellum);
       const volumetricFog = createValleyFog(window.innerWidth < 640);
       const fog = new THREE.Fog('#E6EFEE', 140, 320);
       scene.fog = fog;
 
       // Camera
-      const camera = new THREE.PerspectiveCamera(38, 1.6, 0.12, 420);
+      const camera = new THREE.PerspectiveCamera(38, 1.6, 0.025, 420);
       const pilotCamera = new THREE.PerspectiveCamera(62, 1.6, 0.09, 420);
 
       // OrbitControls
-      const controls = new OrbitControls(camera, renderer.domElement);
+      const controls = new OrbitControls(camera, container);
       controls.enableDamping = true;
       controls.dampingFactor = 0.08;
-      controls.minDistance = 16;
+      controls.minDistance = 0.38;
+      controls.rotateSpeed = 0.65;
+      controls.zoomSpeed = 1.35;
       controls.maxDistance = 260;
       controls.minPolarAngle = 0.0001;
       controls.panSpeed = 0.9;
@@ -1684,6 +1720,7 @@ export const AirspaceScene3D = forwardRef<AirspaceScene3DHandle, AirspaceScene3D
       const changeDroneView = (active: boolean) => {
         if (firstPerson === active || (active && inspection?.kind !== 'drone')) return;
         firstPerson = active;
+        navigationRef.current?.pilotOffset.set(0, 0);
         controls.enabled = !active;
         setFirstPersonView(active);
         firstPersonCallbackRef.current?.(active);
@@ -1711,6 +1748,7 @@ export const AirspaceScene3D = forwardRef<AirspaceScene3DHandle, AirspaceScene3D
       };
 
       const showOverview = (mode: '3d' | 'top') => {
+        switchMode('orbit');
         const hadInspection = inspection !== null;
         changeDroneView(false);
         inspection = null;
@@ -1726,6 +1764,11 @@ export const AirspaceScene3D = forwardRef<AirspaceScene3DHandle, AirspaceScene3D
         cameraAnimRef.current = null;
       });
 
+      const navigation = createNavigation(container, camera, controls,
+        () => { cameraAnimRef.current = null; }, () => showOverview(cameraModeRef.current),
+        () => missionStore.getState().activeTool === 'inspect', () => firstPerson);
+      navigationRef.current = navigation;
+
       const shadows = new CSM({
         camera, parent: scene, cascades: 2, mode: 'uniform', maxFar: 85,
         shadowMapSize: window.innerWidth < 640 ? 1024 : 2048, shadowBias: -0.0005,
@@ -1740,16 +1783,18 @@ export const AirspaceScene3D = forwardRef<AirspaceScene3DHandle, AirspaceScene3D
         sun.shadow.normalBias = 0.022;
       }
       const surfaceMaps = createValleySurfaceMaps();
+      const applyFinish = createFinishLibrary(surfaceMaps.textures);
       const lighting = createValleyLighting(renderer, surfaceMaps, shadows);
       const lightMeshes = (root: THREE.Object3D) => {
         root.traverse(obj => {
           if (!(obj instanceof THREE.Mesh && obj.material instanceof THREE.MeshStandardMaterial)) return;
+          applyFinish(obj.material, obj.userData.finish);
           lighting.setup(obj, obj.material, root instanceof DroneModel3D);
         });
       };
       const ambient = new THREE.AmbientLight('#DCE4EC', 0.65);
       scene.add(ambient);
-      scene.add(new THREE.HemisphereLight('#FFFDF6', '#FFDBAF', 1.02));
+      scene.add(new THREE.HemisphereLight('#FFFDF6', '#FFDBAF', 0.52));
 
       // Matte Studio Floor receiving diorama drop shadow
       const studioFloor = new THREE.Mesh(
@@ -1791,6 +1836,7 @@ export const AirspaceScene3D = forwardRef<AirspaceScene3DHandle, AirspaceScene3D
       terrainGroup.add(frame, surroundings);
       buildFrame(frame);
       lightMeshes(scene);
+      let hillHeight = (_x: number, _z: number) => 0;
       let groundHeight = (_x: number, _z: number) => 0;
 
       // Dynamic water & contour layer containers
@@ -1888,6 +1934,7 @@ export const AirspaceScene3D = forwardRef<AirspaceScene3DHandle, AirspaceScene3D
         if (surroundingScenario !== scenario.id) {
           disposeContents(surroundings, shadows, surfaceMaps.textures);
           const roads = buildSurroundings(surroundings, valley.basin, surfaceMaps, valley.elevation);
+          hillHeight = roads.height;
           updateTraffic = roads.updateTraffic;
           furnishRoads(surroundings, roads);
           lightMeshes(surroundings);
@@ -2061,7 +2108,7 @@ export const AirspaceScene3D = forwardRef<AirspaceScene3DHandle, AirspaceScene3D
       };
 
       const rebuildTasks = (tasks: MissionTask[], scenarioId: ScenarioPreset['id']) => {
-        disposeContents(tasksGroup, shadows);
+        disposeContents(tasksGroup, shadows, surfaceMaps.textures);
         taskModels.clear();
         const activeIds = new Set(tasks.map((t) => t.id));
         for (const [id, el] of taskLabelEls.entries()) {
@@ -2127,11 +2174,12 @@ export const AirspaceScene3D = forwardRef<AirspaceScene3DHandle, AirspaceScene3D
           Math.cos(azimuth) * Math.cos(tilt));
         const target = center.clone();
         if (portrait) target.y -= radius * 0.52;
-        controls.minDistance = 0.95;
+        controls.minDistance = 0.32;
         animateCamera(center.addScaledVector(direction, distance), target);
       };
 
       const openInspection = (item: Inspection) => {
+        switchMode('orbit');
         missionStore.selectEntity(item.kind === 'task'
           ? { kind: 'task', id: item.id }
           : { kind: 'drone', id: item.id });
@@ -2295,6 +2343,7 @@ export const AirspaceScene3D = forwardRef<AirspaceScene3DHandle, AirspaceScene3D
 
       const onPointerDown = (e: PointerEvent) => {
         if (firstPerson) return;
+        if ((e.target as Element).closest('button')) { pointerDownClient = null; return; }
         pointerDownClient = e.isPrimary ? { x: e.clientX, y: e.clientY } : null;
         const state = missionStore.getState();
         if (state.activeTool === 'block_zone' && e.isPrimary && e.button === 0) {
@@ -2311,7 +2360,7 @@ export const AirspaceScene3D = forwardRef<AirspaceScene3DHandle, AirspaceScene3D
       };
 
       const onPointerUp = (e: PointerEvent) => {
-        if (firstPerson || !e.isPrimary) return;
+        if (firstPerson || !e.isPrimary || (e.target as Element).closest('button')) return;
         const state = missionStore.getState();
         if (state.activeTool === 'block_zone' && dragStartCell) {
           controls.enabled = true;
@@ -2403,9 +2452,17 @@ export const AirspaceScene3D = forwardRef<AirspaceScene3DHandle, AirspaceScene3D
         missionStore.selectEntity(null);
       };
 
-      renderer.domElement.addEventListener('pointermove', onPointerMove);
-      renderer.domElement.addEventListener('pointerdown', onPointerDown);
-      renderer.domElement.addEventListener('pointerup', onPointerUp);
+      const cancelGesture = () => {
+        dragStartCell = null;
+        pointerDownClient = null;
+        zonePreview = null;
+        zonePreviewBox.visible = false;
+        controls.enabled = !firstPerson;
+      };
+      container.addEventListener('pointercancel', cancelGesture);
+      container.addEventListener('pointermove', onPointerMove);
+      container.addEventListener('pointerdown', onPointerDown);
+      container.addEventListener('pointerup', onPointerUp);
 
       // ResizeObserver (also re-frames camera cleanly when crossing desktop <-> portrait aspect)
       let lastAspect = 0;
@@ -2540,7 +2597,12 @@ export const AirspaceScene3D = forwardRef<AirspaceScene3DHandle, AirspaceScene3D
           visual.craft.scale.setScalar(rect.width < 520 ? 0.93 : 0.86);
           visual.craft.fly(tel.vx, tel.vz, nowMs / 1000 + index * 0.33, dt, reducedMotion, inspectingDrone && !pilotingDrone);
           visual.craft.visible = !pilotingDrone;
-          if (pilotingDrone) visual.craft.mountPilotCamera(pilotCamera, steadyAltitude);
+          if (pilotingDrone) {
+            visual.craft.mountPilotCamera(pilotCamera, steadyAltitude);
+            pilotCamera.rotation.y += navigation.pilotOffset.x;
+            pilotCamera.rotation.x += navigation.pilotOffset.y;
+            pilotCamera.updateMatrixWorld();
+          }
           return [{ drone, visual, pos, tel, bob, droneY, worldPos, inspectingDrone, pilotingDrone }];
         });
 
@@ -2560,12 +2622,11 @@ export const AirspaceScene3D = forwardRef<AirspaceScene3DHandle, AirspaceScene3D
             }
           }
         }
-        controls.minDistance = inspection ? 0.95 : 16;
+        controls.minDistance = inspection ? 0.32 : 0.38;
+        navigation.update(dt);
         routesGroup.visible = inspection === null;
 
         // Smooth camera mode easing
-        // Keep low orbits above the ridges. The tabletop can be viewed nearer to edge-on.
-        controls.maxPolarAngle = inspection ? THREE.MathUtils.degToRad(82) : layersRef.current.landscape ? THREE.MathUtils.degToRad(60) : Math.PI / 2.15;
         if (cameraAnimRef.current) {
           const anim = cameraAnimRef.current;
           const raw = clamp((nowMs - anim.startMs) / 600, 0, 1);
@@ -2576,6 +2637,17 @@ export const AirspaceScene3D = forwardRef<AirspaceScene3DHandle, AirspaceScene3D
         }
         controls.update();
 
+        // Follow actual terrain at street level, including the outer hills.
+        // Lift the focus equally to preserve the user's chosen viewing angle.
+        const { x: eyeX, z: eyeZ } = camera.position;
+        const inCity = Math.abs(eyeX) <= GRID_COLS / 2 && Math.abs(eyeZ) <= GRID_ROWS / 2;
+        const surface = inCity ? groundHeight(eyeX, eyeZ) : layersRef.current.landscape ? hillHeight(eyeX, eyeZ) : -1.82;
+        const lift = Math.max(0, surface + 0.13 - camera.position.y);
+        camera.position.y += lift;
+        if (lift > 0) {
+          if (navigation.freeLook) controls.target.y += lift;
+          else camera.lookAt(controls.target);
+        }
         camera.updateMatrixWorld();
         const renderCamera = firstPerson ? pilotCamera : camera;
         const distance = firstPerson ? 13 : camera.position.distanceTo(controls.target);
@@ -2584,14 +2656,15 @@ export const AirspaceScene3D = forwardRef<AirspaceScene3DHandle, AirspaceScene3D
         surroundings.visible = landscape;
         if (landscape && !reducedMotion) updateTraffic?.(dt);
         frame.visible = studioFloor.visible = !landscape;
-        scene.background = landscape ? sky : vellum;
+        dome.visible = landscape;
+        scene.background = landscape ? fog.color : vellum;
         volumetricFog.update(atmosphere && landscape, reducedMotion ? 0 : dt);
         fog.near = distance + (atmosphere ? 12 : 42);
         fog.far = distance + (atmosphere ? 59 : 108);
-        ambient.intensity = atmosphere ? 0.62 : 0.85;
+        ambient.intensity = atmosphere ? 0.23 : 0.45;
         for (const sun of shadows.lights) {
           sun.color.set(atmosphere ? '#FFEACA' : '#FFFDF6');
-          sun.intensity = atmosphere ? 1.78 : 1.4;
+          sun.intensity = atmosphere ? 2.05 : 1.6;
         }
         const range = Math.ceil((distance + 32) / 5) * 5;
         if (range !== shadows.maxFar || shadows.camera !== renderCamera) {
@@ -2883,14 +2956,18 @@ export const AirspaceScene3D = forwardRef<AirspaceScene3DHandle, AirspaceScene3D
         for (const sun of shadows.lights) sun.shadow.dispose();
         disposeContents(scene, shadows, [...surfaceMaps.textures, shadowDiscTex]);
         ro.disconnect();
+        container.removeEventListener('pointercancel', cancelGesture);
+        navigation.dispose();
+        navigationRef.current = null;
         controls.dispose();
         window.removeEventListener('keydown', handleKeyDown);
         mediaListenerCleanup();
-        renderer.domElement.removeEventListener('pointermove', onPointerMove);
-        renderer.domElement.removeEventListener('pointerdown', onPointerDown);
-        renderer.domElement.removeEventListener('pointerup', onPointerUp);
+        container.removeEventListener('pointermove', onPointerMove);
+        container.removeEventListener('pointerdown', onPointerDown);
+        container.removeEventListener('pointerup', onPointerUp);
         volumetricFog.dispose();
         lighting.dispose();
+        sky.dispose();
         surfaceMaps.dispose();
         hatchTex.dispose();
         shadowDiscTex.dispose();
@@ -2906,15 +2983,36 @@ export const AirspaceScene3D = forwardRef<AirspaceScene3DHandle, AirspaceScene3D
 
     return (
       <div
-        ref={containerRef}
         className={`relief-table relative h-full w-full overflow-hidden bg-[#F6F5F0] select-none ${className ?? ''}`}
         style={{ cursor: firstPersonView ? 'default' : cursor }}
       >
-        <div
-          ref={overlayRef}
-          className="pointer-events-none absolute inset-0 z-[5] overflow-hidden"
-          aria-hidden={false}
-        />
+        <div ref={containerRef} className="absolute inset-0 touch-none">
+          <div
+            ref={overlayRef}
+            className="pointer-events-none absolute inset-0 z-[5] overflow-hidden"
+            aria-hidden={false}
+          />
+        </div>
+        {!firstPersonView && (
+          <div role="group" aria-label="Camera controls"
+            className="absolute left-2.5 top-1/2 z-10 flex -translate-y-1/2 flex-col gap-0.5 rounded-2xl border border-[#DCD8CC] bg-[#F6F5F0]/95 p-1 shadow-md max-sm:left-1/2 max-sm:top-auto max-sm:bottom-[112px] max-sm:-translate-x-1/2 max-sm:translate-y-0 max-sm:flex-row [@media(max-height:540px)]:scale-75 [@media(max-height:540px)]:origin-left">
+            {([['orbit', Orbit, 'Orbit around a point'], ['pan', Hand, 'Pan the map'], ['look', Eye, 'Free look · drag to turn, scroll to fly']] as const).map(([mode, Icon, label]) => (
+              <button type="button" key={mode} aria-pressed={navigationMode === mode} title={label} aria-label={label}
+                onClick={() => switchMode(mode)}
+                className="grid size-8 place-items-center rounded-xl text-[#343637] hover:bg-white aria-pressed:bg-[#191D1F] aria-pressed:text-white">
+                <Icon className="size-4" aria-hidden="true" />
+              </button>
+            ))}
+            <span className="mx-1 my-0.5 h-px bg-[#DCD8CC] max-sm:h-6 max-sm:w-px max-sm:self-center" />
+            {([[1, Plus, navigationMode === 'look' ? 'Move forward' : 'Zoom in'], [-1, Minus, navigationMode === 'look' ? 'Move backward' : 'Zoom out'], [0, LocateFixed, 'Reset camera (Home)']] as const).map(([amount, Icon, label]) => (
+              <button type="button" key={amount} title={label} aria-label={label}
+                onClick={() => amount ? navigationRef.current?.zoom(amount) : inspectionActionRef.current()}
+                className="grid size-8 place-items-center rounded-xl text-[#343637] hover:bg-white active:bg-[#DFDED6]">
+                <Icon className="size-4" aria-hidden="true" />
+              </button>
+            ))}
+          </div>
+        )}
         {inspectionView && (
           <div
             role="group"

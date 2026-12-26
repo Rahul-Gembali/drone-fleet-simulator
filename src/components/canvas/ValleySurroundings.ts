@@ -99,9 +99,31 @@ function buildHills(height: HeightField, ground: ValleySurfaceMaps['ground']) {
   geometry.setAttribute('uv', new THREE.Float32BufferAttribute(uv, 2));
   geometry.setIndex(triangles);
   geometry.computeVertexNormals();
-  const mesh = new THREE.Mesh(geometry, new THREE.MeshStandardMaterial({ vertexColors: true, ...ground, flatShading: true }));
+  const mesh = new THREE.Mesh(geometry, new THREE.MeshStandardMaterial({ vertexColors: true, ...ground }));
   mesh.receiveShadow = true;
   return mesh;
+}
+
+// Uneven bough tips and shadowed inner branches break up the silhouette.
+// Each crown is instanced across the valley, including the town's pine trees.
+export function pineCrown() {
+  const geometry = new THREE.ConeGeometry(0.5, 1, 14, 2);
+  const positions = geometry.attributes.position;
+  const colors = new Float32Array(positions.count * 3);
+  for (let i = 0; i < positions.count; i++) {
+    const x = positions.getX(i), y = positions.getY(i), z = positions.getZ(i);
+    const angle = Math.atan2(x, z);
+    const tip = Math.cos(7 * angle) > 0;
+    const falloff = 0.5 - y;
+    const radius = (tip ? 1.05 : 0.69) + Math.sin(angle * 3) * 0.09;
+    const rise = (tip ? 0.03 : 0.19) + 0.037 * Math.cos(5 * angle);
+    if (Math.hypot(x, z) > 0.01) positions.setXYZ(i, x * radius, y + falloff * rise, z * radius);
+    const light = 1.15 - falloff * 0.32 + (tip ? 0.15 : -0.18);
+    colors.set([light, light, light * 0.94], i * 3);
+  }
+  geometry.setAttribute('color', new THREE.BufferAttribute(colors, 3));
+  geometry.computeVertexNormals();
+  return geometry;
 }
 
 function buildForest(height: HeightField, occlude: ReturnType<typeof createGroundOcclusion>['occlude'],
@@ -129,8 +151,8 @@ function buildForest(height: HeightField, occlude: ReturnType<typeof createGroun
       colors.push(color.clone().multiplyScalar(tier ? 1.22 : 0.86));
     }
   }
-  const forest = new THREE.InstancedMesh(new THREE.ConeGeometry(0.5, 1, 6),
-    new THREE.MeshStandardMaterial({ flatShading: true }), trees.length);
+  const forest = new THREE.InstancedMesh(pineCrown(),
+    new THREE.MeshStandardMaterial({ vertexColors: true }), trees.length);
   trees.forEach((matrix, index) => {
     forest.setMatrixAt(index, matrix);
     forest.setColorAt(index, colors[index]);
@@ -161,5 +183,5 @@ export function buildSurroundings(group: THREE.Group, basin: Shoreline, maps: Va
     for (let i = 0; i < position.count; i++) uv.setXY(i, position.getX(i) / 4, -position.getZ(i) / 4);
     group.add(new THREE.Mesh(plane, water));
   }
-  return roads;
+  return { ...roads, height };
 }

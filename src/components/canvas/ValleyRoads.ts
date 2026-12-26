@@ -42,6 +42,14 @@ function laneMaterial(local: boolean) {
     ctx.fillStyle = '#FFDA85';
   }
   ctx.fillRect(62, 0, 4, 68);
+  const pixels = ctx.getImageData(0, 0, 128, 128);
+  let seed = 241;
+  for (let i = 0; i < pixels.data.length; i += 4) {
+    seed = (seed * 16807) % 2147483647;
+    const grain = (seed / 2147483647 - 0.5) * 37;
+    for (let c = 0; c < 3; c++) pixels.data[i + c] += grain;
+  }
+  ctx.putImageData(pixels, 0, 0);
   const map = new THREE.CanvasTexture(canvas);
   map.colorSpace = THREE.SRGBColorSpace;
   map.wrapT = THREE.RepeatWrapping;
@@ -70,6 +78,7 @@ function pavement(group: THREE.Group, material: THREE.Material) {
       geometry.setIndex(indices);
       geometry.computeVertexNormals();
       const road = new THREE.Mesh(geometry, material);
+      road.userData.finish = 'asphalt';
       road.receiveShadow = true;
       group.add(road);
     },
@@ -114,6 +123,7 @@ function traffic(group: THREE.Group, path: Sample[], length: number) {
     total += parts.length;
   }
   const mesh = new THREE.InstancedMesh(new THREE.BoxGeometry(), new THREE.MeshStandardMaterial(), total);
+  mesh.userData.finish = 'paint';
   mesh.instanceMatrix.setUsage(THREE.DynamicDrawUsage);
   mesh.castShadow = true;
   mesh.frustumCulled = false;
